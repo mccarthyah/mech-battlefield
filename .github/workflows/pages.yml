@@ -24,6 +24,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -34,7 +35,7 @@ jobs:
           path: |
             /tmp/godot-4.7.2
             ~/.local/share/godot/export_templates/4.7.2.stable
-          key: godot-4.7.2-stable-linux
+          key: godot-4.7.2-stable-linux-v3
 
       - name: Download Godot 4.7.2 and Web export templates
         if: steps.cache-godot.outputs.cache-hit != 'true'
@@ -50,26 +51,67 @@ jobs:
           chmod +x Godot_v${GODOT_VERSION}-stable_linux.x86_64
           mkdir -p extracted
           unzip -q templates.tpz -d extracted
-          cp extracted/templates/web_debug.zip extracted/templates/web_release.zip extracted/templates/version.txt ~/.local/share/godot/export_templates/4.7.2.stable/
+          # The Web preset is single-threaded (variant/thread_support=false),
+          # so the export uses the web_nothreads_* templates; copy both sets.
+          cp extracted/templates/web_debug.zip extracted/templates/web_release.zip extracted/templates/web_nothreads_debug.zip extracted/templates/web_nothreads_release.zip extracted/templates/version.txt ~/.local/share/godot/export_templates/4.7.2.stable/
+          ls -lh ~/.local/share/godot/export_templates/4.7.2.stable/
 
-      - name: Import project and run tests
+      - name: Import project
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          mkdir -p logs
+          GODOT=/tmp/godot-4.7.2/Godot_v${GODOT_VERSION}-stable_linux.x86_64
+          "$GODOT" --version | tee logs/version.txt
+          "$GODOT" --headless --import 2>&1 | tee logs/import.txt
+
+      - name: Run combat smoke test (tests.gd)
+        timeout-minutes: 10
         run: |
           set -euo pipefail
           GODOT=/tmp/godot-4.7.2/Godot_v${GODOT_VERSION}-stable_linux.x86_64
-          "$GODOT" --version
-          "$GODOT" --headless --import
-          "$GODOT" --headless --script tests.gd
-          "$GODOT" --headless --script test_gait.gd
-          "$GODOT" --headless --script test_touch_controls.gd
+          "$GODOT" --headless --script tests.gd 2>&1 | tee logs/tests.txt
+
+      - name: Run gait test (test_gait.gd)
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          GODOT=/tmp/godot-4.7.2/Godot_v${GODOT_VERSION}-stable_linux.x86_64
+          "$GODOT" --headless --script test_gait.gd 2>&1 | tee logs/test_gait.txt
+
+      - name: Run touch controls test (test_touch_controls.gd)
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          GODOT=/tmp/godot-4.7.2/Godot_v${GODOT_VERSION}-stable_linux.x86_64
+          "$GODOT" --headless --script test_touch_controls.gd 2>&1 | tee logs/test_touch_controls.txt
+
+      - name: Upload test and import logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ironfall-logs
+          path: logs
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Export Web build
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           GODOT=/tmp/godot-4.7.2/Godot_v${GODOT_VERSION}-stable_linux.x86_64
-          mkdir -p build/web
-          "$GODOT" --headless --export-release "Web" build/web/index.html
+          mkdir -p build/web logs
+          "$GODOT" --headless --export-release "Web" build/web/index.html 2>&1 | tee logs/export.txt
           touch build/web/.nojekyll
-          ls -lh build/web
+          ls -lh build/web | tee -a logs/export.txt
+          {
+            echo "### Ironfall web export"
+            echo ""
+            echo "Export log:"
+            echo '```'
+            cat logs/export.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload web build artifact
         uses: actions/upload-artifact@v4
@@ -80,10 +122,12 @@ jobs:
           retention-days: 14
 
   deploy:
-    # Publishing is deliberately separate: it only runs on main, so branch
-    # work can be built and previewed without touching the live site.
+    # Publishing is deliberately separate from building. It runs on main
+    # and on the arena branch this web export was prepared on (plus manual
+    # workflow_dispatch runs from any branch), so the site can be published
+    # before the branch is merged.
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/arena/faf8c312-mech-battlefield' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       pages: write

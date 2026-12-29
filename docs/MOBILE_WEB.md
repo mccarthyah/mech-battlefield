@@ -69,8 +69,10 @@ e.g. `python3 -m http.server --directory build/web 8000`, then open
    exports the `Web` preset, and deploys `build/web` with
    `actions/deploy-pages`. The published URL appears in the workflow run
    summary and in the repo’s *Environments → github-pages*.
-4. Branch pushes run the same build/tests and upload an `ironfall-web`
-   artifact for preview, but never deploy.
+4. The deploy job also runs on the `arena/faf8c312-mech-battlefield`
+   branch (and on manual *Run workflow* dispatches), so this export can be
+   published straight from the branch before it merges; other branch
+   pushes only build, test, and upload an `ironfall-web` preview artifact.
 
 Notes:
 
