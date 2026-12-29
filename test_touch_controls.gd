@@ -99,6 +99,40 @@ func run():
 	drag(ctrl,5,look_pos+Vector2(100,-50),Vector2(100,-50))
 	if not check(game.yaw < yaw_before and game.pitch > pitch_before,"Right side drag looks"): return
 	touch(ctrl,5,look_pos,false)
+	# Touch owns the camera. Browser mouse echoes, a connected stick and
+	# tiny button movements must not steer a stationary view.
+	touch(ctrl,2,ctrl.fire_center(),true)
+	touch(ctrl,3,ctrl.aim_center(),true)
+	yaw_before = game.yaw
+	pitch_before = game.pitch
+	var mouse := InputEventMouseMotion.new()
+	mouse.relative = Vector2(160,80)
+	mouse.screen_relative = mouse.relative
+	game.handle_input(mouse)
+	var stick := InputEventJoypadMotion.new()
+	stick.axis = JOY_AXIS_RIGHT_X
+	stick.axis_value = 0.8
+	game.handle_input(stick)
+	Input.action_press("look_right",0.8)
+	for i in 6:
+		drag(ctrl,2,ctrl.fire_center()+Vector2(i,1),Vector2(500,100))
+		drag(ctrl,3,ctrl.aim_center()+Vector2(22*i,0),Vector2(22,0))
+		game._physics_process(1.0/60)
+	Input.action_release("look_right")
+	if not check(game.yaw==yaw_before and game.pitch==pitch_before,"No phantom touch look"): return
+	touch(ctrl,5,look_pos,true)
+	drag(ctrl,2,ctrl.fire_center()+Vector2(75,0),Vector2(70,0))
+	if not check(game.yaw==yaw_before,"Only one thumb steers"): return
+	drag(ctrl,5,look_pos+Vector2(50,0),Vector2(-800,300))
+	if not check(game.yaw<yaw_before and game.yaw>yaw_before-0.07 and game.pitch==pitch_before,"Per-finger position beats corrupt delta"): return
+	yaw_before = game.yaw
+	drag(ctrl,5,Vector2.ZERO,Vector2(100,200))
+	touch(ctrl,5,Vector2.ZERO,false)
+	drag(ctrl,5,look_pos,Vector2(900,300))
+	touch(ctrl,2,ctrl.fire_center(),false)
+	touch(ctrl,3,ctrl.aim_center(),false)
+	game._physics_process(1.0/60)
+	if not check(game.yaw==yaw_before and game.pitch==pitch_before,"Release and contact jumps"): return
 	# A raw touch routed through handle_input only marks touch mode; it
 	# must not deploy, fire or otherwise double-act the buttons.
 	var raw := InputEventScreenTouch.new()

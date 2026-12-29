@@ -1,6 +1,7 @@
 extends Node3D
 
 const SAND = preload("res://sand.gdshader")
+const CAMERA_MASK := 2
 var rng := RandomNumberGenerator.new()
 
 func block(pos: Vector3, size: Vector3, paint: String, sides := 0, lit := false) -> MeshInstance3D:
@@ -27,6 +28,7 @@ func block(pos: Vector3, size: Vector3, paint: String, sides := 0, lit := false)
 
 func solid(pos: Vector3, size: Vector3):
 	var body := StaticBody3D.new()
+	body.collision_layer |= CAMERA_MASK
 	var col := CollisionShape3D.new()
 	col.shape = BoxShape3D.new()
 	col.shape.size = size

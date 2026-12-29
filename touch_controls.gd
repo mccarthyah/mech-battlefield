@@ -28,9 +28,15 @@ var fire_index := -1
 var aim_index := -1
 var move_knob := Vector2.ZERO
 var fire_knob := Vector2.ZERO
+var last_position := {}
+var drag_started := {}
 
 func _ready():
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	resized.connect(release_all)
+
+func has_contacts() -> bool:
+	return not last_position.is_empty()
 
 func stage() -> Vector2:
 	if size.x > 0 and size.y > 0:
@@ -90,19 +96,23 @@ func _gui_input(event):
 	if game == null:
 		return
 	if event is InputEventScreenTouch:
-		game.using_touch = true
-		game.using_pad = false
+		game.use_touch()
 		var handled := false
-		if event.pressed:
+		if event.pressed and not event.canceled:
+			last_position[event.index] = event.position
+			drag_started.erase(event.index)
 			handled = _touch_down(event.index,event.position)
 		else:
+			last_position.erase(event.index)
+			drag_started.erase(event.index)
 			handled = _touch_up(event.index)
 		if handled:
 			get_viewport().set_input_as_handled()
 	elif event is InputEventScreenDrag:
-		game.using_touch = true
-		game.using_pad = false
-		if _touch_drag(event.index,event.position,event.relative):
+		if not last_position.has(event.index):
+			return
+		var delta: Vector2 = event.position-last_position[event.index]
+		if _touch_drag(event.index,event.position,delta):
 			get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed and game.state != "live":
 		# Menu buttons stay clickable with a mouse (touch laptops, previews).
@@ -164,10 +174,24 @@ func _touch_down(index: int, pos: Vector2) -> bool:
 
 func _touch_drag(index: int, pos: Vector2, relative: Vector2) -> bool:
 	if index == move_index:
+		last_position[index] = pos
 		_update_move(pos)
 		return true
 	if index == look_index or index == fire_index or index == aim_index:
-		_apply_look(relative)
+		# A free look thumb takes priority over FIRE, then AIM. Track each
+		# contact separately so lifting one thumb cannot jump to another.
+		var owner_index := look_index if look_index>=0 else (fire_index if fire_index>=0 else aim_index)
+		var width := stage().x
+		# Ignore thumb wobble on held buttons, but accumulate slow deliberate
+		# movement from the initial press. Rebase on broken contact streams.
+		var threshold := width * (0.003 if index == look_index else 0.01)
+		if index != owner_index or relative.length() > width*0.24:
+			last_position[index] = pos
+			drag_started.erase(index)
+		elif drag_started.has(index) or relative.length() > threshold:
+			drag_started[index] = true
+			last_position[index] = pos
+			game.look_delta(relative.limit_length(width*0.10)*1280.0/width,game.touch_aim)
 		if index == fire_index:
 			var offset := pos-fire_center()
 			if offset.length() > 22:
@@ -200,13 +224,6 @@ func _touch_up(index: int) -> bool:
 		queue_redraw()
 	return handled
 
-func _apply_look(relative: Vector2):
-	if game.state != "live":
-		return
-	var sensitivity := 0.0012 if game.touch_aim else 0.0027
-	game.yaw -= relative.x*sensitivity
-	game.pitch = clampf(game.pitch-relative.y*sensitivity,-1.05,0.69)
-
 func _update_move(pos: Vector2):
 	var offset := pos-move_base()
 	if offset.length() > STICK_RADIUS:
@@ -216,6 +233,8 @@ func _update_move(pos: Vector2):
 	queue_redraw()
 
 func release_all():
+	last_position.clear()
+	drag_started.clear()
 	move_index = -1
 	look_index = -1
 	fire_index = -1
@@ -223,6 +242,7 @@ func release_all():
 	move_knob = Vector2.ZERO
 	fire_knob = Vector2.ZERO
 	if game != null:
+		game.touch_sprint_toggle = false
 		game.set_touch_move(Vector2.ZERO)
 		game.set_touch_fire(false)
 		game.set_touch_aim(false)

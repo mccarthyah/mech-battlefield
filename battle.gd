@@ -19,6 +19,9 @@ var hud := Hud.new()
 var yaw := 0.0
 var pitch := -0.081
 var zoom := 4.6
+var chase_distance := 4.6
+var arm_length := 0.0
+var camera_probe := PhysicsShapeQueryParameters3D.new()
 var wave := 0
 var kills := 0
 var delay := 0.0
@@ -41,6 +44,10 @@ var touch_sprint_toggle := false
 var using_touch := false
 
 func _ready():
+	var sphere := SphereShape3D.new()
+	sphere.radius = 0.2
+	camera_probe.shape = sphere
+	camera_probe.collision_mask = Basin.CAMERA_MASK
 	using_touch = DisplayServer.is_touchscreen_available()
 	Input.joy_connection_changed.connect(_pad_connection)
 	var pads := Input.get_connected_joypads()
@@ -108,19 +115,31 @@ func set_state(value):
 	hud.queue_redraw()
 
 func is_touch_mode() -> bool:
-	return using_touch or DisplayServer.is_touchscreen_available()
+	return using_touch
+
+func use_touch():
+	if not using_touch and state=="live":
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	using_touch = true
+	using_pad = false
+	hud.queue_redraw()
+
+func leave_touch():
+	if using_touch:
+		touch_controls.release_all()
+		using_touch = false
+		touch_controls.queue_redraw()
+		if state=="live":
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func set_touch_move(value: Vector2):
 	touch_move = value.limit_length()
-	using_touch = true
 
 func set_touch_fire(value: bool):
 	touch_fire = value
-	using_touch = true
 
 func set_touch_aim(value: bool):
 	touch_aim = value
-	using_touch = true
 
 func select_weapon(index: int):
 	weapon = clampi(index,0,WEAPONS.size()-1)
@@ -147,7 +166,7 @@ func toggle_pause():
 func _pad_connection(device: int, connected: bool):
 	if connected and pad_id == -1:
 		pad_id = device
-		using_pad = true
+		using_pad = not using_touch
 	elif not connected and device == pad_id:
 		if using_pad and state == "live":
 			set_state("paused")
@@ -165,15 +184,21 @@ func handle_input(event):
 		# Here we only record that touch is the active input so the HUD
 		# switches prompts and mouse capture stays off. Acting here too
 		# would double-trigger the on-screen buttons.
-		using_touch = true
-		using_pad = false
-		hud.queue_redraw()
+		use_touch()
+		return
+	if event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION:
+		return
+	if using_touch and event is InputEventMouse and touch_controls.has_contacts():
 		return
 	if (event is InputEventJoypadButton and event.pressed) or (event is InputEventJoypadMotion and absf(event.axis_value)>0.2):
+		if using_touch and event is InputEventJoypadMotion:
+			return
+		leave_touch()
 		using_pad = true
 		pad_id = event.device
 		hud.queue_redraw()
-	elif event is InputEventKey or event is InputEventMouseButton or (event is InputEventMouseMotion and event.relative.length()>1):
+	elif (event is InputEventKey or event is InputEventMouseButton) and event.pressed:
+		leave_touch()
 		using_pad = false
 		hud.queue_redraw()
 	if event is InputEventJoypadButton and event.pressed:
@@ -216,23 +241,38 @@ func handle_input(event):
 			adjust_zoom(-1)
 		if event.button_index==MOUSE_BUTTON_WHEEL_DOWN:
 			adjust_zoom(1)
-	if event is InputEventMouseMotion and state=="live":
-		var sensitivity := 0.0012 if ads else 0.0027
-		yaw -= event.relative.x*sensitivity
-		pitch = clampf(pitch-event.relative.y*sensitivity,-1.05,0.69)
+	if event is InputEventMouseMotion and state=="live" and not using_touch:
+		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and DisplayServer.get_name() != "headless":
+			return
+		# Screen pixels are independent of the canvas stretch and browser size.
+		var delta: Vector2 = event.screen_relative
+		if delta.is_zero_approx() or delta.length()>450:
+			return
+		using_pad = false
+		look_delta(delta,ads)
+
+func look_delta(delta: Vector2, precision: bool):
+	var sensitivity := 0.00105 if precision else 0.0022
+	yaw -= delta.x*sensitivity
+	pitch = clampf(pitch-delta.y*sensitivity,-1.05,0.69)
 
 func trace(a: Vector3,b: Vector3,exclude: Array[RID]) -> Dictionary:
 	return get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a,b,1,exclude))
 
 func update_camera(dt):
-	camera.fov = lerpf(camera.fov,38 if ads else 63,minf(1,dt*12))
+	var blend := 1.0-exp(-12.0*dt)
+	camera.fov = lerpf(camera.fov,38 if ads else 63,blend)
+	chase_distance = lerpf(chase_distance,zoom*(0.65 if ads else 1.0),blend)
 	camera.rotation = Vector3(pitch,yaw,0)
 	var pivot := pilot.position+Vector3.UP*1.65
-	var offset := camera.basis*Vector3(1.05,0.64,zoom*(0.65 if ads else 1.0))
-	var contact := trace(pivot,pivot+offset,[pilot.get_rid()])
-	camera.position = pivot+offset
-	if contact:
-		camera.position = contact.position-offset.normalized()*0.18
+	var offset := camera.basis*Vector3(1.05,0.64,chase_distance)
+	# Only the landscape can shorten the arm. Actors crossing it must not
+	# pull the camera into the cockpit. Retract immediately, ease back out.
+	camera_probe.transform = Transform3D(Basis.IDENTITY,pivot)
+	camera_probe.motion = offset
+	var safe := get_world_3d().direct_space_state.cast_motion(camera_probe)[0] * offset.length()
+	arm_length = minf(safe,lerpf(arm_length,safe,blend))
+	camera.position = pivot + offset.normalized()*arm_length
 
 func _physics_process(dt):
 	hud.queue_redraw()
@@ -241,13 +281,13 @@ func _physics_process(dt):
 	flash = maxf(0,flash-dt)
 	hit = maxf(0,hit-dt)
 	cooldown = maxf(0,cooldown-dt)
-	ads = Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_action_pressed("aim") or touch_aim
-	var look := Input.get_vector("look_left","look_right","look_up","look_down")
+	ads = touch_aim if using_touch else (Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_action_pressed("aim"))
+	var look := Input.get_vector("look_left","look_right","look_up","look_down") if using_pad and not using_touch else Vector2.ZERO
 	# Keep small stick corrections precise and full turns fast.
 	look *= (0.35+0.65*look.length())*dt*(0.45 if ads else 1.0)
 	yaw -= look.x*3.3
 	pitch = clampf(pitch-look.y*2.3,-1.05,0.69)
-	var move := Input.get_vector("move_left","move_right","move_forward","move_back")
+	var move := Vector2.ZERO if using_touch else Input.get_vector("move_left","move_right","move_forward","move_back")
 	move.x += float(Input.is_key_pressed(KEY_D))-float(Input.is_key_pressed(KEY_A))
 	move.y += float(Input.is_key_pressed(KEY_S))-float(Input.is_key_pressed(KEY_W))
 	move += touch_move
@@ -258,7 +298,7 @@ func _physics_process(dt):
 	var before := pilot.position
 	pilot.move_and_slide()
 	pilot.position = pilot.position.limit_length(59)
-	var trigger := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_action_pressed("fire") or touch_fire
+	var trigger := touch_fire if using_touch else (Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_action_pressed("fire"))
 	var was_moving := moving
 	moving = Gait.update(pilot,pilot.position-before,dt)
 	if not moving and (was_moving or firing != trigger):

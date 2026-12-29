@@ -47,6 +47,23 @@ func run():
 	if not check(not paused,"Resume"): return
 	game.set_physics_process(false)
 	var enemy = game.enemies[0]
+	var home: Vector3 = enemy.position
+	var full_arm: float = game.arm_length
+	enemy.position = Vector3(0.42,0,1.8)
+	await physics_frame
+	game.update_camera(1.0/60)
+	if not check(absf(game.arm_length-full_arm)<0.001,"Enemies cannot push camera"): return
+	enemy.position = home
+	game.basin.solid(Vector3(0,1.5,2),Vector3(4,3,0.4))
+	var wall = game.basin.get_child(-1)
+	await physics_frame
+	game.update_camera(1.0/60)
+	if not check(game.arm_length<2 and game.arm_length>1,"Camera stops before cover"): return
+	wall.free()
+	await physics_frame
+	game.update_camera(1.0/60)
+	if not check(game.arm_length>2 and game.arm_length<full_arm-1,"Smooth camera recovery"): return
+	game.update_camera(1)
 	for w in 4:
 		var initial = enemy.health
 		game.weapon = w
@@ -68,6 +85,7 @@ func run():
 	if not check(game.pilot.health==232,"Enemy projectile"): return
 	var look := InputEventMouseMotion.new()
 	look.relative = Vector2(120,15)
+	look.screen_relative = look.relative
 	game.handle_input(look)
 	game.update_camera(1)
 	if not check(game.camera.rotation.y < -0.25,"Camera yaw"): return
