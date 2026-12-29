@@ -24,6 +24,7 @@ func _draw():
 	var c := size*0.5
 	var w := size.x
 	var h := size.y
+	var touch: bool = game.has_method("is_touch_mode") and game.is_touch_mode()
 	if game.state=="ready":
 		var p := Vector2(54,h*0.5-208)
 		plate(p,Vector2(434,416))
@@ -33,13 +34,15 @@ func _draw():
 		label(p+Vector2(0,145),"Destroy three waves of aliens and war mechs.",16)
 		draw_line(p+Vector2(0,169),p+Vector2(376,169),Color("435864"))
 		var rows := [["W A S D   /   SHIFT","Move   /   Sprint"],["MOUSE   /   WHEEL","Look   /   Zoom"],["LMB   /   RMB","Fire   /   Aim"],["1   2   3   4","Select weapon"],["ESC","Pause"]]
-		if game.using_pad:
+		if touch:
+			rows = [["LEFT STICK   /   RIM","Move   /   Sprint"],["DRAG RIGHT SIDE","Look   /   Zoom + -"],["FIRE BUTTON + DRAG","Fire   /   Aim while firing"],["AIM   /   1-4","Precision   /   Weapon"],["II BUTTON","Pause"]]
+		elif game.using_pad:
 			rows = [["LEFT STICK   /   L3","Move   /   Sprint"],["RIGHT STICK   /   D-PAD","Look   /   Zoom"],["RT   /   LT","Fire   /   Aim"],["LB   /   RB","Cycle weapons"],["START","Pause"]]
 		for i in rows.size():
 			label(p+Vector2(0,199+i*29),rows[i][0],14,ICE)
 			label(p+Vector2(196,199+i*29),rows[i][1],15)
 		draw_rect(Rect2(p+Vector2(0,342),Vector2(376,48)),AMBER)
-		label(p+Vector2(188,373),"DEPLOY     /     A   OR   START" if game.using_pad else "DEPLOY     /     ENTER   OR   CLICK",16,Color("132436"),true)
+		label(p+Vector2(188,373),"TAP DEPLOY" if touch else ("DEPLOY     /     A   OR   START" if game.using_pad else "DEPLOY     /     ENTER   OR   CLICK"),16,Color("132436"),true)
 		return
 	if game.flash>0:
 		draw_rect(Rect2(Vector2.ZERO,size),Color(1,0.1,0.03,game.flash*0.68))
@@ -65,15 +68,19 @@ func _draw():
 	label(Vector2(44,79),"WAVE  %d/3     •     %d HOSTILES"%[game.wave,game.enemies.size()],16)
 	if game.delay>0:
 		label(c-Vector2(0,95),"HULL REPAIR    /    NEXT WAVE IN %d"%ceili(3-game.delay),20,INK,true)
-	plate(Vector2(25,h-98),Vector2(268,72))
-	label(Vector2(44,h-66),"VANGUARD    /    HULL   %03d"%game.pilot.health,16)
+	# In touch mode the hull plate moves under the wave plate and the weapon
+	# readout lives with the touch weapon buttons, to keep the thumbs clear.
+	var hull_pos := Vector2(25,104) if touch else Vector2(25,h-98)
+	plate(hull_pos,Vector2(268,72))
+	label(hull_pos+Vector2(19,32),"VANGUARD    /    HULL   %03d"%game.pilot.health,16)
 	for i in 25:
-		draw_rect(Rect2(44+i*9.3,h-53,7,11),ICE if i*10<game.pilot.health else Color("435864"))
+		draw_rect(Rect2(hull_pos.x+19+i*9.3,hull_pos.y+45,7,11),ICE if i*10<game.pilot.health else Color("435864"))
 	var color: Color = game.COLORS[game.weapon]
-	plate(Vector2(w-330,h-98),Vector2(304,72),color)
-	label(Vector2(w-311,h-67),"0%d   /   %s"%[game.weapon+1,game.WEAPONS[game.weapon]],18,color)
-	draw_rect(Rect2(w-311,h-51,264,6),Color("435864"))
-	draw_rect(Rect2(w-311,h-51,264*clampf(1-game.cooldown/game.DELAY[game.weapon],0,1),6),color)
+	if not touch:
+		plate(Vector2(w-330,h-98),Vector2(304,72),color)
+		label(Vector2(w-311,h-67),"0%d   /   %s"%[game.weapon+1,game.WEAPONS[game.weapon]],18,color)
+		draw_rect(Rect2(w-311,h-51,264,6),Color("435864"))
+		draw_rect(Rect2(w-311,h-51,264*clampf(1-game.cooldown/game.DELAY[game.weapon],0,1),6),color)
 	for i in 4:
 		var dir := Vector2.RIGHT.rotated(i*PI/2)
 		draw_line(c+dir*6,c+dir*16,INK,4)
@@ -87,7 +94,9 @@ func _draw():
 		plate(c-Vector2(235,82),Vector2(470,164))
 		label(c-Vector2(0,12),{"paused":"PAUSED","won":"BASIN SECURED","lost":"MECH DOWN"}[game.state],38,PAPER,true)
 		var prompt := "ESC   Resume      /      R   Restart" if game.state=="paused" else "R    /    REDEPLOY"
-		if game.using_pad:
+		if touch:
+			prompt = "TAP RESUME   /   RESTART" if game.state=="paused" else "TAP REDEPLOY"
+		elif game.using_pad:
 			prompt = "START   Resume      /      Y   Restart" if game.state=="paused" else "A    /    REDEPLOY"
 		label(c+Vector2(0,40),prompt,18,ICE,true)
 

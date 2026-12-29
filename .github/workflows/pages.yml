@@ -1,0 +1,111 @@
+name: Build and publish Ironfall web export
+
+# Every push builds and tests the Web export and uploads it as a workflow
+# artifact. Pushes to main also deploy it to GitHub Pages (Settings -> Pages
+# -> Source: GitHub Actions must be enabled once, outside this workflow).
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  GODOT_VERSION: 4.7.2
+  # SHA-256 of the official 4.7.2-stable release assets (see SHA512-SUMS.txt
+  # in the Godot 4.7.2-stable GitHub release).
+  GODOT_EDITOR_SHA256: cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4
+  GODOT_TEMPLATES_SHA256: f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Godot editor and export templates
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: |
+            /tmp/godot-4.7.2
+            ~/.local/share/godot/export_templates/4.7.2.stable
+          key: godot-4.7.2-stable-linux
+
+      - name: Download Godot 4.7.2 and Web export templates
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/godot-4.7.2 ~/.local/share/godot/export_templates/4.7.2.stable
+          cd /tmp/godot-4.7.2
+          curl -fsSL -o editor.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          echo "${GODOT_EDITOR_SHA256}  editor.zip" | sha256sum -c -
+          curl -fsSL -o templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          echo "${GODOT_TEMPLATES_SHA256}  templates.tpz" | sha256sum -c -
+          unzip -q editor.zip
+          chmod +x Godot_v${GODOT_VERSION}-stable_linux.x86_64
+          mkdir -p extracted
+          unzip -q templates.tpz -d extracted
+          cp extracted/templates/web_debug.zip extracted/templates/web_release.zip extracted/templates/version.txt ~/.local/share/godot/export_templates/4.7.2.stable/
+
+      - name: Import project and run tests
+        run: |
+          set -euo pipefail
+          GODOT=/tmp/godot-4.7.2/Godot_v${GODOT_VERSION}-stable_linux.x86_64
+          "$GODOT" --version
+          "$GODOT" --headless --import
+          "$GODOT" --headless --script tests.gd
+          "$GODOT" --headless --script test_gait.gd
+          "$GODOT" --headless --script test_touch_controls.gd
+
+      - name: Export Web build
+        run: |
+          set -euo pipefail
+          GODOT=/tmp/godot-4.7.2/Godot_v${GODOT_VERSION}-stable_linux.x86_64
+          mkdir -p build/web
+          "$GODOT" --headless --export-release "Web" build/web/index.html
+          touch build/web/.nojekyll
+          ls -lh build/web
+
+      - name: Upload web build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ironfall-web
+          path: build/web
+          if-no-files-found: error
+          retention-days: 14
+
+  deploy:
+    # Publishing is deliberately separate: it only runs on main, so branch
+    # work can be built and previewed without touching the live site.
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Download web build
+        uses: actions/download-artifact@v4
+        with:
+          name: ironfall-web
+          path: build/web
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

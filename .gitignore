@@ -16,3 +16,7 @@ data_*/
 mono_crash.*.json
 
 .local/
+
+# Web export output (rebuilt by CI / `godot --export-release Web ...`)
+build/
+.bootstrap/

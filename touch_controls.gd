@@ -1,0 +1,302 @@
+extends Control
+## On-screen touch controls for mobile web play.
+##
+## Layout (landscape): left virtual stick moves (push to the rim to sprint),
+## dragging on the right side looks around, FIRE and AIM are hold buttons on
+## the bottom right, and dragging while holding FIRE also steers the camera
+## so a single right thumb can fire and aim at the same time. Weapon 1-4,
+## zoom +/- and pause buttons sit around the radar.
+##
+## The control forwards state into battle.gd through its setter / helper
+## methods (set_touch_move, set_touch_fire, set_touch_aim, select_weapon,
+## adjust_zoom, primary_action, toggle_pause) so the combat code never has
+## to know about touch events.
+
+const INK = Color("071726ed")
+const ICE = Color("65f5ee")
+const AMBER = Color("ffbc55")
+const PAPER = Color("f5f6ed")
+const DIM = Color("acc2ca")
+const STICK_RADIUS := 62.0
+const STICK_CAPTURE := 96.0
+
+var game
+var font := ThemeDB.fallback_font
+var move_index := -1
+var look_index := -1
+var fire_index := -1
+var aim_index := -1
+var move_knob := Vector2.ZERO
+var fire_knob := Vector2.ZERO
+
+func _ready():
+	mouse_filter = Control.MOUSE_FILTER_STOP
+
+func stage() -> Vector2:
+	if size.x > 0 and size.y > 0:
+		return size
+	return get_viewport_rect().size
+
+func is_touch_mode() -> bool:
+	return game != null and game.has_method("is_touch_mode") and game.is_touch_mode()
+
+func _process(_dt):
+	if is_touch_mode():
+		queue_redraw()
+
+# --- Layout helpers (also used by the touch test) ---------------------------
+
+func move_base() -> Vector2:
+	var s := stage()
+	return Vector2(118, s.y-118)
+
+func sprint_center() -> Vector2:
+	return move_base()+Vector2(0,-118)
+
+func fire_center() -> Vector2:
+	var s := stage()
+	return Vector2(s.x-86, s.y-118)
+
+func aim_center() -> Vector2:
+	var s := stage()
+	return Vector2(s.x-198, s.y-118)
+
+func zoom_in_center() -> Vector2:
+	var s := stage()
+	return Vector2(s.x-46, s.y*0.40)
+
+func zoom_out_center() -> Vector2:
+	return zoom_in_center()+Vector2(0,58)
+
+func pause_rect() -> Rect2:
+	return Rect2(285,34,52,52)
+
+func weapon_button_rect(index: int) -> Rect2:
+	var s := stage()
+	var x0 := s.x-205+index*54
+	return Rect2(x0,190,46,46)
+
+func primary_rect() -> Rect2:
+	var s := stage()
+	return Rect2(s.x*0.5-150,s.y-150,300,62)
+
+func restart_rect() -> Rect2:
+	return primary_rect()+Vector2(0,78)
+
+# --- Input ------------------------------------------------------------------
+
+func _gui_input(event):
+	if game == null:
+		return
+	if event is InputEventScreenTouch:
+		game.using_touch = true
+		game.using_pad = false
+		var handled := false
+		if event.pressed:
+			handled = _touch_down(event.index,event.position)
+		else:
+			handled = _touch_up(event.index)
+		if handled:
+			get_viewport().set_input_as_handled()
+	elif event is InputEventScreenDrag:
+		game.using_touch = true
+		game.using_pad = false
+		if _touch_drag(event.index,event.position,event.relative):
+			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed and game.state != "live":
+		# Menu buttons stay clickable with a mouse (touch laptops, previews).
+		if _menu_press(event.position):
+			get_viewport().set_input_as_handled()
+
+func _menu_press(pos: Vector2) -> bool:
+	if primary_rect().has_point(pos):
+		game.primary_action()
+		return true
+	if game.state == "paused" and restart_rect().has_point(pos):
+		release_all()
+		game.restart()
+		return true
+	return false
+
+func _touch_down(index: int, pos: Vector2) -> bool:
+	if game.state != "live":
+		return _menu_press(pos)
+	if pause_rect().has_point(pos):
+		release_all()
+		game.toggle_pause()
+		return true
+	for i in 4:
+		if weapon_button_rect(i).has_point(pos):
+			game.select_weapon(i)
+			queue_redraw()
+			return true
+	if pos.distance_to(zoom_in_center()) <= 34:
+		game.adjust_zoom(-1)
+		return true
+	if pos.distance_to(zoom_out_center()) <= 34:
+		game.adjust_zoom(1)
+		return true
+	if pos.distance_to(sprint_center()) <= 44:
+		game.touch_sprint_toggle = not game.touch_sprint_toggle
+		queue_redraw()
+		return true
+	if pos.distance_to(aim_center()) <= 52:
+		aim_index = index
+		game.set_touch_aim(true)
+		queue_redraw()
+		return true
+	if pos.distance_to(fire_center()) <= 64:
+		fire_index = index
+		fire_knob = Vector2.ZERO
+		game.set_touch_fire(true)
+		queue_redraw()
+		return true
+	if pos.distance_to(move_base()) <= STICK_CAPTURE:
+		move_index = index
+		_update_move(pos)
+		return true
+	if pos.x > stage().x*0.38:
+		look_index = index
+		queue_redraw()
+		return true
+	return false
+
+func _touch_drag(index: int, pos: Vector2, relative: Vector2) -> bool:
+	if index == move_index:
+		_update_move(pos)
+		return true
+	if index == look_index or index == fire_index or index == aim_index:
+		_apply_look(relative)
+		if index == fire_index:
+			var offset := pos-fire_center()
+			if offset.length() > 22:
+				offset = offset.normalized()*22
+			fire_knob = offset
+		queue_redraw()
+		return true
+	return false
+
+func _touch_up(index: int) -> bool:
+	var handled := false
+	if index == move_index:
+		move_index = -1
+		move_knob = Vector2.ZERO
+		game.set_touch_move(Vector2.ZERO)
+		handled = true
+	if index == fire_index:
+		fire_index = -1
+		fire_knob = Vector2.ZERO
+		game.set_touch_fire(false)
+		handled = true
+	if index == aim_index:
+		aim_index = -1
+		game.set_touch_aim(false)
+		handled = true
+	if index == look_index:
+		look_index = -1
+		handled = true
+	if handled:
+		queue_redraw()
+	return handled
+
+func _apply_look(relative: Vector2):
+	if game.state != "live":
+		return
+	var sensitivity := 0.0012 if game.touch_aim else 0.0027
+	game.yaw -= relative.x*sensitivity
+	game.pitch = clampf(game.pitch-relative.y*sensitivity,-1.05,0.69)
+
+func _update_move(pos: Vector2):
+	var offset := pos-move_base()
+	if offset.length() > STICK_RADIUS:
+		offset = offset.normalized()*STICK_RADIUS
+	move_knob = offset
+	game.set_touch_move(offset/STICK_RADIUS)
+	queue_redraw()
+
+func release_all():
+	move_index = -1
+	look_index = -1
+	fire_index = -1
+	aim_index = -1
+	move_knob = Vector2.ZERO
+	fire_knob = Vector2.ZERO
+	if game != null:
+		game.set_touch_move(Vector2.ZERO)
+		game.set_touch_fire(false)
+		game.set_touch_aim(false)
+	queue_redraw()
+
+# --- Drawing ----------------------------------------------------------------
+
+func text_centered(center: Vector2, text: String, px: int, tint: Color):
+	var w := font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x
+	draw_string(font,center+Vector2(-w*0.5,px*0.35),text,HORIZONTAL_ALIGNMENT_LEFT,-1,px,tint)
+
+func circle_button(center: Vector2, radius: float, label: String, active: bool, accent: Color, label_px := 16):
+	draw_circle(center,radius,Color(0.02,0.08,0.14,0.55) if not active else Color(accent,0.35))
+	draw_arc(center,radius,0,TAU,56,accent if active else Color(0.65,0.9,0.95,0.75),3.0,true)
+	text_centered(center,label,label_px,PAPER)
+
+func menu_button(rect: Rect2, label: String, accent: Color):
+	draw_rect(rect,INK)
+	draw_rect(rect,accent,false,3.0)
+	draw_rect(Rect2(rect.position,Vector2(5,rect.size.y)),accent)
+	text_centered(rect.get_center(),label,17,PAPER)
+
+func _draw():
+	if not is_touch_mode():
+		return
+	var s := stage()
+	if s.x < s.y:
+		var hint := "ROTATE DEVICE FOR BEST AIM"
+		var hw := font.get_string_size(hint,HORIZONTAL_ALIGNMENT_LEFT,-1,15).x
+		var rect := Rect2(s.x*0.5-hw*0.5-14,196,hw+28,34)
+		draw_rect(rect,INK)
+		draw_rect(rect,AMBER,false,2.0)
+		text_centered(rect.get_center(),hint,15,AMBER)
+	if game.state != "live":
+		var label := "DEPLOY"
+		if game.state == "paused":
+			label = "RESUME"
+		elif game.state in ["won","lost"]:
+			label = "REDEPLOY"
+		menu_button(primary_rect(),label,AMBER)
+		if game.state == "paused":
+			menu_button(restart_rect(),"RESTART",ICE)
+		return
+	# Left movement stick.
+	var base := move_base()
+	draw_circle(base,STICK_RADIUS,Color(0.02,0.08,0.14,0.45))
+	draw_arc(base,STICK_RADIUS,0,TAU,56,Color(0.65,0.9,0.95,0.7),3.0,true)
+	draw_line(base,base+move_knob,Color(0.4,0.95,0.94,0.8),3.0,true)
+	var sprinting: bool = game.touch_move.length() > 0.92
+	draw_circle(base+move_knob,26,ICE if move_index != -1 else Color(0.55,0.75,0.78,0.8))
+	text_centered(base+Vector2(0,58),"MOVE",13,DIM)
+	circle_button(sprint_center(),34,"RUN",game.touch_sprint_toggle or sprinting,AMBER,14)
+	# Right side hold buttons. Dragging the FIRE finger steers the camera.
+	var fire_accent: Color = game.COLORS[game.weapon]
+	circle_button(fire_center(),54,"FIRE",game.touch_fire,fire_accent,18)
+	if fire_index != -1:
+		draw_circle(fire_center()+fire_knob,14,Color(fire_accent,0.75))
+	circle_button(aim_center(),42,"AIM",game.touch_aim,ICE,15)
+	# Zoom and pause.
+	circle_button(zoom_in_center(),24,"+",false,ICE,18)
+	circle_button(zoom_out_center(),24,"-",false,ICE,18)
+	var pr := pause_rect()
+	draw_rect(pr,INK)
+	draw_rect(pr,ICE,false,2.0)
+	text_centered(pr.get_center(),"II",16,PAPER)
+	# Weapon buttons and cooldown under the radar.
+	var radar_x := s.x-101
+	for i in 4:
+		var rect := weapon_button_rect(i)
+		var accent: Color = game.COLORS[i]
+		var selected: bool = i == game.weapon
+		draw_rect(rect,Color(accent,0.4) if selected else INK)
+		draw_rect(rect,accent,false,3.0 if selected else 2.0)
+		text_centered(rect.get_center(),str(i+1),18,PAPER if selected else DIM)
+	text_centered(Vector2(radar_x,266),game.WEAPONS[game.weapon],14,fire_accent)
+	draw_rect(Rect2(radar_x-70,274,140,6),Color("435864"))
+	draw_rect(Rect2(radar_x-70,274,140*clampf(1-game.cooldown/game.DELAY[game.weapon],0,1),6),fire_accent)
+	text_centered(Vector2(s.x*0.5,s.y-18),"DRAG RIGHT SIDE TO LOOK  -  DRAG WHILE FIRING TO AIM",13,Color(DIM,0.8))

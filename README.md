@@ -38,6 +38,25 @@ Xbox button names. Disconnecting the active pad pauses combat.
 | Start / Options | Deploy, pause or resume |
 | Y / Triangle | Restart while paused |
 
+## Touch (mobile web)
+
+On a touchscreen the prompts switch to on-screen controls, shown
+automatically the first time the screen is touched:
+
+| Touch control | Action |
+|---|---|
+| Left stick (push to rim) | Move / sprint |
+| RUN button | Sprint on/off |
+| Drag right side | Look around |
+| FIRE button (hold, drag to aim) | Fire / aim while firing |
+| AIM button (hold) | Precision aim |
+| 1–4 buttons under the radar | Select weapon |
+| + / − buttons | Zoom chase distance |
+| II button | Pause, then tap RESUME or RESTART |
+
+Play in landscape for the widest view. See `docs/MOBILE_WEB.md` for the
+web export (GitHub Pages) notes.
+
 ## Development
 
 The bundled [Character Forge API](addons/character_forge/README.md) comes from
@@ -53,7 +72,20 @@ Run these commands from the project root with Godot 4.7.2 on PATH.
 godot --headless --import
 godot --headless --script tests.gd
 godot --headless --script test_gait.gd
+godot --headless --script test_touch_controls.gd
 ```
+
+Export the mobile-friendly Web build (preset `Web` in
+`export_presets.cfg`, single-threaded so GitHub Pages needs no
+COOP/COEP headers) with:
+
+```sh
+godot --headless --export-release "Web" build/web/index.html
+```
+
+Pushing to `main` runs `.github/workflows/pages.yml`, which re-runs the
+tests, exports, and deploys `build/web` to GitHub Pages. Branch pushes
+only build and upload a preview artifact.
 
 The smoke test checks combat, camera yaw, pause, victory, restart and defeat.
 It applies direct damage to advance the waves after exercising the weapons.

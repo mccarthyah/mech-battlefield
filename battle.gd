@@ -3,6 +3,7 @@ extends Node3D
 const Forge = preload("res://addons/character_forge/api.gd")
 const Basin = preload("res://basin.gd")
 const Hud = preload("res://hud.gd")
+const TouchControls = preload("res://touch_controls.gd")
 const WEAPONS = ["LASER", "MACHINE GUN", "ROCKET LAUNCHER", "GRENADE LAUNCHER"]
 const COLORS = [Color("60ffff"), Color("ffdc72"), Color("ff7136"), Color("baff59")]
 const DELAY = [0.075, 0.09, 1.15, 0.85]
@@ -32,8 +33,15 @@ var ads := false
 var firing := false
 var using_pad := false
 var pad_id := -1
+var touch_controls
+var touch_move := Vector2.ZERO
+var touch_fire := false
+var touch_aim := false
+var touch_sprint_toggle := false
+var using_touch := false
 
 func _ready():
+	using_touch = DisplayServer.is_touchscreen_available()
 	Input.joy_connection_changed.connect(_pad_connection)
 	var pads := Input.get_connected_joypads()
 	if not pads.is_empty():
@@ -47,6 +55,10 @@ func _ready():
 	hud.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(hud)
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	touch_controls = TouchControls.new()
+	touch_controls.game = self
+	hud.add_child(touch_controls)
+	touch_controls.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	camera.current = true
 	next_wave()
 	update_camera(1)
@@ -89,9 +101,48 @@ func set_state(value):
 		pilot.rotation.y = PI
 		update_camera(1)
 	state = value
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if value=="live" else Input.MOUSE_MODE_VISIBLE
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if value=="live" and not using_touch else Input.MOUSE_MODE_VISIBLE
 	get_tree().paused = value=="paused"
+	if value!="live" and touch_controls != null:
+		touch_controls.release_all()
 	hud.queue_redraw()
+
+func is_touch_mode() -> bool:
+	return using_touch or DisplayServer.is_touchscreen_available()
+
+func set_touch_move(value: Vector2):
+	touch_move = value.limit_length()
+	using_touch = true
+
+func set_touch_fire(value: bool):
+	touch_fire = value
+	using_touch = true
+
+func set_touch_aim(value: bool):
+	touch_aim = value
+	using_touch = true
+
+func select_weapon(index: int):
+	weapon = clampi(index,0,WEAPONS.size()-1)
+
+func cycle_weapon(step: int):
+	weapon = wrapi(weapon+step,0,WEAPONS.size())
+
+# Positive steps zoom out (wheel down / D-pad down), negative zoom in.
+func adjust_zoom(step: int):
+	zoom = clampf(zoom+0.45*step,2.4,9.0)
+
+func primary_action():
+	if state in ["ready","paused"]:
+		set_state("live")
+	elif state in ["lost","won"]:
+		restart()
+
+func toggle_pause():
+	if state=="live":
+		set_state("paused")
+	elif state=="paused":
+		set_state("live")
 
 func _pad_connection(device: int, connected: bool):
 	if connected and pad_id == -1:
@@ -109,6 +160,15 @@ func restart():
 	get_tree().reload_current_scene.call_deferred()
 
 func handle_input(event):
+	if event is InputEventScreenTouch or event is InputEventScreenDrag:
+		# TouchControls (a child of the HUD) acts on these via _gui_input.
+		# Here we only record that touch is the active input so the HUD
+		# switches prompts and mouse capture stays off. Acting here too
+		# would double-trigger the on-screen buttons.
+		using_touch = true
+		using_pad = false
+		hud.queue_redraw()
+		return
 	if (event is InputEventJoypadButton and event.pressed) or (event is InputEventJoypadMotion and absf(event.axis_value)>0.2):
 		using_pad = true
 		pad_id = event.device
@@ -135,7 +195,7 @@ func handle_input(event):
 					weapon = wrapi(weapon+step,0,WEAPONS.size())
 			JOY_BUTTON_DPAD_UP,JOY_BUTTON_DPAD_DOWN:
 				if state=="live":
-					zoom = clampf(zoom+(-0.45 if event.button_index==JOY_BUTTON_DPAD_UP else 0.45),2.4,9)
+					adjust_zoom(-1 if event.button_index==JOY_BUTTON_DPAD_UP else 1)
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_ESCAPE:
@@ -153,9 +213,9 @@ func handle_input(event):
 		if event.button_index==MOUSE_BUTTON_LEFT and state in ["ready","paused"]:
 			set_state("live")
 		if event.button_index==MOUSE_BUTTON_WHEEL_UP:
-			zoom = maxf(2.4,zoom-0.45)
+			adjust_zoom(-1)
 		if event.button_index==MOUSE_BUTTON_WHEEL_DOWN:
-			zoom = minf(9,zoom+0.45)
+			adjust_zoom(1)
 	if event is InputEventMouseMotion and state=="live":
 		var sensitivity := 0.0012 if ads else 0.0027
 		yaw -= event.relative.x*sensitivity
@@ -181,7 +241,7 @@ func _physics_process(dt):
 	flash = maxf(0,flash-dt)
 	hit = maxf(0,hit-dt)
 	cooldown = maxf(0,cooldown-dt)
-	ads = Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_action_pressed("aim")
+	ads = Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_action_pressed("aim") or touch_aim
 	var look := Input.get_vector("look_left","look_right","look_up","look_down")
 	# Keep small stick corrections precise and full turns fast.
 	look *= (0.35+0.65*look.length())*dt*(0.45 if ads else 1.0)
@@ -190,14 +250,15 @@ func _physics_process(dt):
 	var move := Input.get_vector("move_left","move_right","move_forward","move_back")
 	move.x += float(Input.is_key_pressed(KEY_D))-float(Input.is_key_pressed(KEY_A))
 	move.y += float(Input.is_key_pressed(KEY_S))-float(Input.is_key_pressed(KEY_W))
+	move += touch_move
 	var axis := Vector3(move.x,0,move.y).limit_length()
-	var sprint := Input.is_key_pressed(KEY_SHIFT) or Input.is_action_pressed("sprint")
+	var sprint := Input.is_key_pressed(KEY_SHIFT) or Input.is_action_pressed("sprint") or touch_sprint_toggle or touch_move.length()>0.92
 	pilot.rotation.y = yaw+PI
 	pilot.velocity = axis.rotated(Vector3.UP,yaw)*pilot.speed*(1.65 if sprint else 1.)
 	var before := pilot.position
 	pilot.move_and_slide()
 	pilot.position = pilot.position.limit_length(59)
-	var trigger := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_action_pressed("fire")
+	var trigger := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_action_pressed("fire") or touch_fire
 	var was_moving := moving
 	moving = Gait.update(pilot,pilot.position-before,dt)
 	if not moving and (was_moving or firing != trigger):

@@ -1,0 +1,124 @@
+extends SceneTree
+## Headless touch test: drives touch_controls.gd with synthetic
+## InputEventScreenTouch / InputEventScreenDrag events, the same way
+## tests.gd drives keyboard and gamepad events. Run with:
+## godot --headless --script test_touch_controls.gd
+
+func _initialize():
+	run.call_deferred()
+
+func check(ok, description):
+	if not ok:
+		push_error(description)
+		quit(1)
+		return false
+	return true
+
+func touch(ctrl, index: int, pos: Vector2, pressed: bool):
+	var event := InputEventScreenTouch.new()
+	event.index = index
+	event.position = pos
+	event.pressed = pressed
+	ctrl._gui_input(event)
+
+func drag(ctrl, index: int, pos: Vector2, relative: Vector2):
+	var event := InputEventScreenDrag.new()
+	event.index = index
+	event.position = pos
+	event.relative = relative
+	ctrl._gui_input(event)
+
+func run():
+	change_scene_to_file("res://battle.tscn")
+	await scene_changed
+	await process_frame
+	await process_frame
+	await process_frame
+	var game = current_scene
+	var ctrl = game.touch_controls
+	if not check(ctrl != null, "Touch controls created"): return
+	game.set_physics_process(false)
+	# Deploy through the on-screen button.
+	touch(ctrl,0,ctrl.primary_rect().get_center(),true)
+	touch(ctrl,0,ctrl.primary_rect().get_center(),false)
+	if not check(game.state=="live" and game.is_touch_mode(),"Touch deploy"): return
+	# Left stick: push up to move forward, release to stop.
+	touch(ctrl,1,ctrl.move_base()+Vector2(0,-50),true)
+	if not check(game.touch_move.y < -0.7,"Stick up"): return
+	game._physics_process(1.0/60)
+	if not check(game.pilot.velocity.z < 0,"Stick moves forward"): return
+	# Pushing the stick to the rim sprints.
+	drag(ctrl,1,ctrl.move_base()+Vector2(0,-300),Vector2.ZERO)
+	if not check(is_equal_approx(game.touch_move.length(),1.0),"Stick rim clamped"): return
+	game._physics_process(1.0/60)
+	if not check(game.pilot.velocity.length()>9,"Stick rim sprints"): return
+	touch(ctrl,1,ctrl.move_base(),false)
+	if not check(game.touch_move == Vector2.ZERO,"Stick release clears move"): return
+	# FIRE button: hold to fire, drag while holding to aim.
+	game.yaw = 0
+	touch(ctrl,2,ctrl.fire_center(),true)
+	if not check(game.touch_fire,"Fire press"): return
+	drag(ctrl,2,ctrl.fire_center()+Vector2(120,0),Vector2(120,0))
+	if not check(game.yaw < -0.2,"Fire drag aims"): return
+	game._physics_process(1.0/60)
+	if not check(game.firing and game.cooldown>0,"Touch fire shoots"): return
+	touch(ctrl,2,ctrl.fire_center(),false)
+	if not check(not game.touch_fire,"Fire release"): return
+	# AIM hold button lowers sensitivity and zooms.
+	touch(ctrl,3,ctrl.aim_center(),true)
+	game._physics_process(1.0/60)
+	if not check(game.ads,"Aim button aims down sights"): return
+	touch(ctrl,3,ctrl.aim_center(),false)
+	# Weapon buttons select directly.
+	touch(ctrl,4,ctrl.weapon_button_rect(2).get_center(),true)
+	touch(ctrl,4,ctrl.weapon_button_rect(2).get_center(),false)
+	if not check(game.weapon==2,"Weapon button 3"): return
+	touch(ctrl,4,ctrl.weapon_button_rect(0).get_center(),true)
+	touch(ctrl,4,ctrl.weapon_button_rect(0).get_center(),false)
+	if not check(game.weapon==0,"Weapon button 1"): return
+	# Zoom buttons.
+	touch(ctrl,4,ctrl.zoom_in_center(),true)
+	touch(ctrl,4,ctrl.zoom_in_center(),false)
+	if not check(game.zoom < 4.6,"Zoom in button"): return
+	touch(ctrl,4,ctrl.zoom_out_center(),true)
+	touch(ctrl,4,ctrl.zoom_out_center(),false)
+	if not check(game.zoom >= 4.6,"Zoom out button"): return
+	# Sprint toggle button.
+	touch(ctrl,4,ctrl.sprint_center(),true)
+	touch(ctrl,4,ctrl.sprint_center(),false)
+	if not check(game.touch_sprint_toggle,"Sprint toggle on"): return
+	touch(ctrl,4,ctrl.sprint_center(),true)
+	touch(ctrl,4,ctrl.sprint_center(),false)
+	if not check(not game.touch_sprint_toggle,"Sprint toggle off"): return
+	# Dragging the right side looks around.
+	var s = ctrl.stage()
+	var look_pos := Vector2(s.x*0.62,s.y*0.5)
+	var yaw_before: float = game.yaw
+	var pitch_before: float = game.pitch
+	touch(ctrl,5,look_pos,true)
+	drag(ctrl,5,look_pos+Vector2(100,-50),Vector2(100,-50))
+	if not check(game.yaw < yaw_before and game.pitch > pitch_before,"Right side drag looks"): return
+	touch(ctrl,5,look_pos,false)
+	# A raw touch routed through handle_input only marks touch mode; it
+	# must not deploy, fire or otherwise double-act the buttons.
+	var raw := InputEventScreenTouch.new()
+	raw.index = 9
+	raw.position = Vector2(10,10)
+	raw.pressed = true
+	game.handle_input(raw)
+	if not check(game.state=="live" and game.is_touch_mode(),"Raw touch marks touch mode only"): return
+	# Pause button pauses, RESUME button resumes.
+	touch(ctrl,6,ctrl.pause_rect().get_center(),true)
+	touch(ctrl,6,ctrl.pause_rect().get_center(),false)
+	if not check(paused and game.state=="paused","Pause button pauses"): return
+	touch(ctrl,7,ctrl.primary_rect().get_center(),true)
+	touch(ctrl,7,ctrl.primary_rect().get_center(),false)
+	if not check(not paused and game.state=="live","Resume button resumes"): return
+	# RESTART button from the pause menu reloads into the ready state.
+	game.toggle_pause()
+	touch(ctrl,8,ctrl.restart_rect().get_center(),true)
+	await scene_changed
+	await process_frame
+	if not check(current_scene.state=="ready","Restart button restarts"): return
+	print("PASS touch controls")
+	quit(0)
