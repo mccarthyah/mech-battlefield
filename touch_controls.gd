@@ -81,7 +81,8 @@ func primary_rect() -> Rect2:
 	return Rect2(s.x*0.5-150,s.y-150,300,62)
 
 func restart_rect() -> Rect2:
-	return primary_rect()+Vector2(0,78)
+	var primary := primary_rect()
+	return Rect2(primary.position+Vector2(0,78),primary.size)
 
 # --- Input ------------------------------------------------------------------
 

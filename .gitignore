@@ -20,3 +20,6 @@ mono_crash.*.json
 # Web export output (rebuilt by CI / `godot --export-release Web ...`)
 build/
 .bootstrap/
+
+# Files staged locally by the Google Drive connector
+google_drive/
