@@ -1,0 +1,7 @@
+[
+  {"id":"Runner","kind":"character","role":"enemy","preset":"Runner"},
+  {"id":"Trooper","kind":"character","role":"enemy","preset":"Trooper"},
+  {"id":"Breacher","kind":"character","role":"enemy","preset":"Breacher"},
+  {"id":"Warden","kind":"character","role":"enemy","preset":"Warden"},
+  {"id":"Titan","kind":"character","role":"enemy","preset":"Titan"}
+]

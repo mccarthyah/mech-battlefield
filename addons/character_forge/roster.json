@@ -1,0 +1,6 @@
+[
+  {"id":"Pilot","kind":"character","role":"player","preset":"Recon","health":120,"overrides":{"hair_style":"short","eye_color":"4096b5"}},
+  {"id":"Support","kind":"mech","role":"ally","preset":"Crab","health":400,"radius":0.75,"height":2.05,"form":"mech","overrides":{"wings":"Gull wings"}},
+  {"id":"Courier","kind":"creature","role":"npc","preset":"Ember fox","radius":0.49,"height":1.68,"overrides":{"surface":"Fur","construction":"Classic"}},
+  {"id":"Hunter","kind":"alien","role":"enemy","seed":53,"health":160,"speed":5.5,"overrides":{"form":"Insectoid","crest":"Quills"}}
+]
