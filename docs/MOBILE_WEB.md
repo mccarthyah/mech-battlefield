@@ -24,8 +24,10 @@ Shown automatically when a touchscreen is present or on the first touch:
 - **Left stick** — move relative to the camera; push to the rim (or tap
   **RUN**) to sprint.
 - **Drag anywhere on the right side** — look around, mirroring mouse look.
-- **FIRE** (hold) — fire, and drag *while holding it* to aim with the same
-  thumb, so one thumb can shoot and steer.
+- **FIRE** (tap to toggle) — auto-fire: tap once and the mech keeps firing
+  at weapon cooldown until tapped again (or paused / battle over), freeing
+  the thumb to drag-look while shooting. Dragging with the finger that
+  tapped FIRE also steers while it stays down.
 - **AIM** (hold) — precision aim (tight zoom + slower look).
 - **1–4 buttons** under the radar — select weapon; the bar under them is
   the cooldown readout.
@@ -36,6 +38,16 @@ Shown automatically when a touchscreen is present or on the first touch:
   hint appears.
 
 Desktop keyboard/mouse and gamepad schemes are unchanged.
+
+Implementation note: touch is handled in `TouchControls._input`, not
+`_gui_input`. Playtesting the first build showed right-side look drags
+never arriving on mobile browsers — GUI delivery of
+`InputEventScreenTouch`/`InputEventScreenDrag` to a Control is unreliable
+on the web export with mouse emulation off, while `_input` always receives
+them. Claimed touches are marked handled so the HUD path never
+double-acts. `test_touch_controls.gd` covers this by driving deploy and
+look-drag through `Input.parse_input_event` (the real pipeline), not just
+direct method calls.
 
 ## Building the web export locally
 

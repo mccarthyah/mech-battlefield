@@ -180,10 +180,10 @@ func restart():
 
 func handle_input(event):
 	if event is InputEventScreenTouch or event is InputEventScreenDrag:
-		# TouchControls (a child of the HUD) acts on these via _gui_input.
-		# Here we only record that touch is the active input so the HUD
-		# switches prompts and mouse capture stays off. Acting here too
-		# would double-trigger the on-screen buttons.
+		# TouchControls (a child of the HUD) acts on these via _input and
+		# marks claimed touches handled. use_touch() records touch as the
+		# owning input so the HUD switches prompts and mouse capture stays
+		# off. Acting here too would double-trigger the on-screen buttons.
 		use_touch()
 		return
 	if event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION:
@@ -418,7 +418,9 @@ func fly(s,dt):
 		s.orb.queue_free()
 
 func damage(actor,amount):
-	if actor in enemies:
+	# `in` on the typed enemies array logs an error for non-CharacterBody3D
+	# colliders (containers, terrain), which hitscan fire checks often.
+	if actor is CharacterBody3D and actor in enemies:
 		hit = 0.14
 		actor.take_damage(amount)
 		if actor.health<=0:

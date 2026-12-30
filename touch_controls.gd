@@ -2,9 +2,11 @@ extends Control
 ## On-screen touch controls for mobile web play.
 ##
 ## Layout (landscape): left virtual stick moves (push to the rim to sprint),
-## dragging on the right side looks around, FIRE and AIM are hold buttons on
-## the bottom right, and dragging while holding FIRE also steers the camera
-## so a single right thumb can fire and aim at the same time. Weapon 1-4,
+## dragging on the right side looks around, AIM is a hold button on the
+## bottom right, and FIRE is a tap-to-toggle auto-fire button: tap it once
+## and the mech keeps firing at weapon cooldown (tap again to stop), which
+## frees the firing thumb to drag-look and aim. Dragging with the finger
+## that tapped FIRE also steers while that finger stays down. Weapon 1-4,
 ## zoom +/- and pause buttons sit around the radar.
 ##
 ## The control forwards state into battle.gd through its setter / helper
@@ -30,9 +32,12 @@ var move_knob := Vector2.ZERO
 var fire_knob := Vector2.ZERO
 var last_position := {}
 var drag_started := {}
+var auto_fire := false
 
 func _ready():
-	mouse_filter = Control.MOUSE_FILTER_STOP
+	# Input is handled in _input below, not via the GUI, so this overlay
+	# must not swallow clicks/motion meant for the game.
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	resized.connect(release_all)
 
 func has_contacts() -> bool:
@@ -92,7 +97,15 @@ func restart_rect() -> Rect2:
 
 # --- Input ------------------------------------------------------------------
 
-func _gui_input(event):
+# Input is handled in _input, not _gui_input. GUI delivery of
+# InputEventScreenTouch/Drag to a Control is unreliable on the web export
+# (especially with mouse emulation off), so a first version relying on
+# _gui_input never received right-side look drags on mobile browsers.
+# _input always receives every touch; claimed touches are marked handled
+# so nothing downstream (the HUD mouse/keyboard path) double-acts, and
+# unclaimed touches propagate normally. This node inherits the HUD's
+# PROCESS_MODE_ALWAYS, so the buttons also work while paused.
+func _input(event):
 	if game == null:
 		return
 	if event is InputEventScreenTouch:
@@ -157,9 +170,13 @@ func _touch_down(index: int, pos: Vector2) -> bool:
 		queue_redraw()
 		return true
 	if pos.distance_to(fire_center()) <= 64:
+		# Tap toggles auto-fire (continuous fire at weapon cooldown until
+		# tapped again, paused, or the battle ends). fire_index is still
+		# tracked so dragging with this finger aims while it stays down.
 		fire_index = index
 		fire_knob = Vector2.ZERO
-		game.set_touch_fire(true)
+		auto_fire = not auto_fire
+		game.set_touch_fire(auto_fire)
 		queue_redraw()
 		return true
 	if pos.distance_to(move_base()) <= STICK_CAPTURE:
@@ -209,9 +226,11 @@ func _touch_up(index: int) -> bool:
 		game.set_touch_move(Vector2.ZERO)
 		handled = true
 	if index == fire_index:
+		# Auto-fire intentionally persists after the finger lifts; it is
+		# stopped by tapping FIRE again or by release_all() on any state
+		# change away from "live" (pause / victory / defeat / restart).
 		fire_index = -1
 		fire_knob = Vector2.ZERO
-		game.set_touch_fire(false)
 		handled = true
 	if index == aim_index:
 		aim_index = -1
@@ -241,6 +260,7 @@ func release_all():
 	aim_index = -1
 	move_knob = Vector2.ZERO
 	fire_knob = Vector2.ZERO
+	auto_fire = false
 	if game != null:
 		game.touch_sprint_toggle = false
 		game.set_touch_move(Vector2.ZERO)
@@ -297,7 +317,7 @@ func _draw():
 	circle_button(sprint_center(),34,"RUN",game.touch_sprint_toggle or sprinting,AMBER,14)
 	# Right side hold buttons. Dragging the FIRE finger steers the camera.
 	var fire_accent: Color = game.COLORS[game.weapon]
-	circle_button(fire_center(),54,"FIRE",game.touch_fire,fire_accent,18)
+	circle_button(fire_center(),54,"AUTO" if auto_fire else "FIRE",game.touch_fire,fire_accent,18)
 	if fire_index != -1:
 		draw_circle(fire_center()+fire_knob,14,Color(fire_accent,0.75))
 	circle_button(aim_center(),42,"AIM",game.touch_aim,ICE,15)
@@ -320,4 +340,4 @@ func _draw():
 	text_centered(Vector2(radar_x,266),game.WEAPONS[game.weapon],14,fire_accent)
 	draw_rect(Rect2(radar_x-70,274,140,6),Color("435864"))
 	draw_rect(Rect2(radar_x-70,274,140*clampf(1-game.cooldown/game.DELAY[game.weapon],0,1),6),fire_accent)
-	text_centered(Vector2(s.x*0.5,s.y-18),"DRAG RIGHT SIDE TO LOOK  -  DRAG WHILE FIRING TO AIM",13,Color(DIM,0.8))
+	text_centered(Vector2(s.x*0.5,s.y-18),"DRAG RIGHT SIDE TO LOOK  -  TAP FIRE FOR AUTO-FIRE",13,Color(DIM,0.8))

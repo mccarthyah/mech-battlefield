@@ -35,7 +35,7 @@ func _draw():
 		draw_line(p+Vector2(0,169),p+Vector2(376,169),Color("435864"))
 		var rows := [["W A S D   /   SHIFT","Move   /   Sprint"],["MOUSE   /   WHEEL","Look   /   Zoom"],["LMB   /   RMB","Fire   /   Aim"],["1   2   3   4","Select weapon"],["ESC","Pause"]]
 		if touch:
-			rows = [["LEFT STICK   /   RIM","Move   /   Sprint"],["DRAG RIGHT SIDE","Look   /   Zoom + -"],["FIRE BUTTON + DRAG","Fire   /   Aim while firing"],["AIM   /   1-4","Precision   /   Weapon"],["II BUTTON","Pause"]]
+			rows = [["LEFT STICK   /   RIM","Move   /   Sprint"],["DRAG RIGHT SIDE","Look   /   Zoom + -"],["TAP FIRE BUTTON","Auto-fire on/off"],["AIM   /   1-4","Precision   /   Weapon"],["II BUTTON","Pause"]]
 		elif game.using_pad:
 			rows = [["LEFT STICK   /   L3","Move   /   Sprint"],["RIGHT STICK   /   D-PAD","Look   /   Zoom"],["RT   /   LT","Fire   /   Aim"],["LB   /   RB","Cycle weapons"],["START","Pause"]]
 		for i in rows.size():

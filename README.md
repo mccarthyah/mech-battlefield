@@ -48,7 +48,7 @@ automatically the first time the screen is touched:
 | Left stick (push to rim) | Move / sprint |
 | RUN button | Sprint on/off |
 | Drag right side | Look around |
-| FIRE button (hold, drag to aim) | Fire / aim while firing |
+| FIRE button (tap to toggle) | Auto-fire on/off — keeps firing so your thumb can drag-look; tap again to stop |
 | AIM button (hold) | Precision aim |
 | 1–4 buttons under the radar | Select weapon |
 | + / − buttons | Zoom chase distance |

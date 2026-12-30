@@ -19,14 +19,40 @@ func touch(ctrl, index: int, pos: Vector2, pressed: bool):
 	event.index = index
 	event.position = pos
 	event.pressed = pressed
-	ctrl._gui_input(event)
+	ctrl._input(event)
 
 func drag(ctrl, index: int, pos: Vector2, relative: Vector2):
 	var event := InputEventScreenDrag.new()
 	event.index = index
 	event.position = pos
 	event.relative = relative
-	ctrl._gui_input(event)
+	ctrl._input(event)
+
+# End-to-end delivery through the viewport input pipeline, the way a real
+# browser touch arrives. This guards the regression where look drags that
+# were handled in _gui_input never reached the control on mobile web.
+# parse_input_event expects window coordinates, so convert from the
+# control's viewport coordinates (the headless window is 64x64 while the
+# stretched viewport is much larger).
+func to_window(ctrl, viewport_pos: Vector2) -> Vector2:
+	var viewport_size: Vector2 = ctrl.get_viewport_rect().size
+	return viewport_pos*(Vector2(root.size)/viewport_size)
+
+func parse_touch(ctrl, index: int, pos: Vector2, pressed: bool):
+	var event := InputEventScreenTouch.new()
+	event.index = index
+	event.position = to_window(ctrl,pos)
+	event.pressed = pressed
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+func parse_drag(ctrl, index: int, pos: Vector2, relative: Vector2):
+	var event := InputEventScreenDrag.new()
+	event.index = index
+	event.position = to_window(ctrl,pos)
+	event.relative = to_window(ctrl,relative)
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
 
 func run():
 	change_scene_to_file("res://battle.tscn")
@@ -38,10 +64,13 @@ func run():
 	var ctrl = game.touch_controls
 	if not check(ctrl != null, "Touch controls created"): return
 	game.set_physics_process(false)
-	# Deploy through the on-screen button.
-	touch(ctrl,0,ctrl.primary_rect().get_center(),true)
-	touch(ctrl,0,ctrl.primary_rect().get_center(),false)
-	if not check(game.state=="live" and game.is_touch_mode(),"Touch deploy"): return
+	# Deploy through the on-screen button via the real input pipeline.
+	parse_touch(ctrl,0,ctrl.primary_rect().get_center(),true)
+	await process_frame
+	await process_frame
+	parse_touch(ctrl,0,ctrl.primary_rect().get_center(),false)
+	Input.flush_buffered_events()
+	if not check(game.state=="live" and game.is_touch_mode(),"Touch deploy via input pipeline"): return
 	# Left stick: push up to move forward, release to stop.
 	touch(ctrl,1,ctrl.move_base()+Vector2(0,-50),true)
 	if not check(game.touch_move.y < -0.7,"Stick up"): return
@@ -54,16 +83,23 @@ func run():
 	if not check(game.pilot.velocity.length()>9,"Stick rim sprints"): return
 	touch(ctrl,1,ctrl.move_base(),false)
 	if not check(game.touch_move == Vector2.ZERO,"Stick release clears move"): return
-	# FIRE button: hold to fire, drag while holding to aim.
+	# FIRE button: tap toggles auto-fire; dragging with that finger aims.
 	game.yaw = 0
 	touch(ctrl,2,ctrl.fire_center(),true)
-	if not check(game.touch_fire,"Fire press"): return
+	if not check(game.touch_fire and ctrl.auto_fire,"Fire tap starts auto-fire"): return
 	drag(ctrl,2,ctrl.fire_center()+Vector2(120,0),Vector2(120,0))
 	if not check(game.yaw < -0.2,"Fire drag aims"): return
+	game.enemies[0].position = Vector3(0,0,-12)
+	game.target = game.enemies[0].position+Vector3.UP
 	game._physics_process(1.0/60)
-	if not check(game.firing and game.cooldown>0,"Touch fire shoots"): return
+	if not check(game.firing and game.cooldown>0,"Auto-fire shoots"): return
+	# Lifting the tapping finger keeps auto-fire running...
 	touch(ctrl,2,ctrl.fire_center(),false)
-	if not check(not game.touch_fire,"Fire release"): return
+	if not check(game.touch_fire and ctrl.auto_fire,"Auto-fire persists after release"): return
+	# ...until FIRE is tapped again.
+	touch(ctrl,2,ctrl.fire_center(),true)
+	if not check(not game.touch_fire and not ctrl.auto_fire,"Second fire tap stops auto-fire"): return
+	touch(ctrl,2,ctrl.fire_center(),false)
 	# AIM hold button lowers sensitivity and zooms.
 	touch(ctrl,3,ctrl.aim_center(),true)
 	game._physics_process(1.0/60)
@@ -90,15 +126,18 @@ func run():
 	touch(ctrl,4,ctrl.sprint_center(),true)
 	touch(ctrl,4,ctrl.sprint_center(),false)
 	if not check(not game.touch_sprint_toggle,"Sprint toggle off"): return
-	# Dragging the right side looks around.
+	# Dragging the right side looks around (via the real input pipeline).
 	var s = ctrl.stage()
 	var look_pos := Vector2(s.x*0.62,s.y*0.5)
 	var yaw_before: float = game.yaw
 	var pitch_before: float = game.pitch
-	touch(ctrl,5,look_pos,true)
-	drag(ctrl,5,look_pos+Vector2(100,-50),Vector2(100,-50))
-	if not check(game.yaw < yaw_before and game.pitch > pitch_before,"Right side drag looks"): return
-	touch(ctrl,5,look_pos,false)
+	parse_touch(ctrl,5,look_pos,true)
+	parse_drag(ctrl,5,look_pos+Vector2(100,-50),Vector2(100,-50))
+	await process_frame
+	await process_frame
+	if not check(game.yaw < yaw_before and game.pitch > pitch_before,"Right side drag looks via input pipeline"): return
+	parse_touch(ctrl,5,look_pos,false)
+	Input.flush_buffered_events()
 	# Touch owns the camera. Browser mouse echoes, a connected stick and
 	# tiny button movements must not steer a stationary view.
 	touch(ctrl,2,ctrl.fire_center(),true)
@@ -141,10 +180,18 @@ func run():
 	raw.pressed = true
 	game.handle_input(raw)
 	if not check(game.state=="live" and game.is_touch_mode(),"Raw touch marks touch mode only"): return
-	# Pause button pauses, RESUME button resumes.
+	# Pause button pauses (and stops auto-fire), RESUME button resumes.
+	# Earlier segments may have left auto-fire on; normalize to off first.
+	if ctrl.auto_fire:
+		touch(ctrl,2,ctrl.fire_center(),true)
+		touch(ctrl,2,ctrl.fire_center(),false)
+	touch(ctrl,2,ctrl.fire_center(),true)
+	touch(ctrl,2,ctrl.fire_center(),false)
+	if not check(game.touch_fire,"Auto-fire on before pause"): return
 	touch(ctrl,6,ctrl.pause_rect().get_center(),true)
 	touch(ctrl,6,ctrl.pause_rect().get_center(),false)
 	if not check(paused and game.state=="paused","Pause button pauses"): return
+	if not check(not game.touch_fire and not ctrl.auto_fire,"Pause stops auto-fire"): return
 	touch(ctrl,7,ctrl.primary_rect().get_center(),true)
 	touch(ctrl,7,ctrl.primary_rect().get_center(),false)
 	if not check(not paused and game.state=="live","Resume button resumes"): return
